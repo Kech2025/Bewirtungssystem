@@ -681,7 +681,7 @@ app.MapPost("/api/bestellung", async (BestellungRequest bestellung, FiskalReposi
 
         if (tseDeltas.Count > 0)
         {
-            BaueFiskalBelegBestellung(connection, tseDeltas, bestellung.HandyName, bestellung.Seriennummer);
+            bestellBeleg = BaueFiskalBelegBestellung(connection, tseDeltas, bestellung.HandyName, bestellung.Seriennummer);
         }
     }
 
