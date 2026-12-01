@@ -208,7 +208,11 @@ public partial class BestellungSeite : ContentPage
         try
         {
             _offeneBestellung = await _bestellungApiClient.GetOffeneBestellungAsync(_termin.BewirtungsDatum, tischNummer);
-
+            if(_offeneBestellung is null || _offeneBestellung.Positionen.Count == 0)
+            {
+                _offeneBestellung = null;
+                return;
+            }
             bool offeneRechnung = false;
             var tische = await _tischApiClient.GetTischeAsync(_termin.BewirtungsDatum);
             foreach (var t in tische)
@@ -647,6 +651,7 @@ public partial class BestellungSeite : ContentPage
             Gesamtpreis = gesamt,
             TischNummer = tischNummer,
             Aenderung = warAenderung,
+            HandyName = await HandyIdentitaet.GetNameAsync(),
             Positionen = gewaehlte.Select(x => new BestellungPosition
             {
                 PreislisteId = x.Position.PreislisteId,

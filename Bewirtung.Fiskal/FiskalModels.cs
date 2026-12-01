@@ -12,7 +12,10 @@ namespace Bewirtung.Fiskal
         Storno = 1,
 
         /// <summary>Korrektur / Rückerstattung.</summary>
-        Korrektur = 2
+        Korrektur = 2,
+
+        /// <summary>Bestellung (Anderer Vorgang "Bestellung-V1"): Positionen hinzugefügt (+) oder storniert (-).</summary>
+        Bestellung = 3
     }
 
     /// <summary>Zahlungsart eines Belegs (DSFinV-K Zahlart).</summary>
@@ -31,7 +34,7 @@ namespace Bewirtung.Fiskal
         /// <summary>Vorgang signiert und abgeschlossen (finalisiert).</summary>
         Abgeschlossen = 1,
 
-        /// <summary>Vorgang abgebrochen (Signatur fehlgeschlagen).</summary>
+        /// <summary>Signatur fehlgeschlagen: Beleg vollständig gespeichert, aber nicht signiert.</summary>
         Abgebrochen = 2
     }
 
@@ -68,6 +71,9 @@ namespace Bewirtung.Fiskal
 
         /// <summary>Optionaler Bezug zum Ursprungsbeleg bei Storno/Korrektur.</summary>
         public long? UrsprungsBelegId { get; set; }
+
+        /// <summary>Fehlertext der TSE, falls die Signatur fehlgeschlagen ist.</summary>
+        public string? TseFehler { get; set; }
 
         /// <summary>Positionszeilen des Belegs (DSFinV-K lines.csv).</summary>
         public List<FiskalBelegPosition> Positionen { get; set; } = new();

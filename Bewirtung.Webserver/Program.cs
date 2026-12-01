@@ -49,6 +49,8 @@ builder.Services.AddSingleton(sp => new TseKonfigurationRepository(
 builder.Services.AddScoped<FiskalDatabase>(sp =>
     new FiskalDatabase(sp.GetRequiredService<Database>().ConnectionString));
 builder.Services.AddScoped<FiskalRepository>();
+builder.Services.AddSingleton(sp => new FiskalStammdatenRepository(
+    sp.GetRequiredService<Database>().ConnectionString));
 
 builder.Services.AddScoped<DsfinvkExportService>();
 

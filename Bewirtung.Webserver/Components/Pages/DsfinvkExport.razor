@@ -10,11 +10,19 @@
 
 <h1>DSFinV-K-Export</h1>
 
-<div class="alert alert-warning" role="alert">
-	Hinweis: Dieser Export ist bewusst reduziert (Kern-Dateien) und beruht derzeit auf
-	<strong>simulierten TSE-Daten</strong>. Er ist damit <strong>nicht zertifizierungs- bzw.
-	prüfungskonform</strong> und dient ausschließlich der internen Auswertung/Entwicklung.
+<div class="alert alert-info" role="alert">
+	Export nach DSFinV-K (Einzelaufzeichnungen, Stammdaten, Kassenabschlüsse, index.xml).
+	Je Kasse und Kalendertag wird ein Kassenabschluss gebildet. Belege ohne TSE-Signatur
+	werden mit Ausfallgrund (TSE_TA_FEHLER) exportiert.
 </div>
+
+@if (_fehlendeStammdaten.Count > 0)
+{
+	<div class="alert alert-warning" role="alert">
+		Stammdaten unvollständig – bitte unter <a href="fiskal-stammdaten">Fiskal-Stammdaten</a> ergänzen:
+		@string.Join(", ", _fehlendeStammdaten)
+	</div>
+}
 
 <div class="row g-3 align-items-end" style="max-width:640px;">
 	<div class="col-auto">
@@ -93,10 +101,19 @@
 
 	private IReadOnlyList<string> _backups = Array.Empty<string>();
 	private string? _ausgewaehltesBackup;
+	private List<string> _fehlendeStammdaten = new();
 
 	protected override void OnInitialized()
 	{
 		BackupsAktualisieren();
+		try
+		{
+			_fehlendeStammdaten = ExportService.PruefeStammdaten();
+		}
+		catch (Exception ex)
+		{
+			_fehler = "Stammdaten konnten nicht geprüft werden: " + ex.Message;
+		}
 	}
 
 	private void BackupsAktualisieren()

@@ -38,23 +38,43 @@ namespace Bewirtung.Fiskal
                 beleg.StartZeitpunkt = DateTime.Now;
             }
 
-            // 1. TSE-Signatur anfordern (vor dem Schreiben, damit bei Fehler nichts persistiert wird).
+            // 1. TSE-Signatur anfordern. Schlägt sie fehl, wird der Beleg trotzdem vollständig
+            //    gespeichert und als nicht signiert (Status Abgebrochen, ohne Signatur) gekennzeichnet.
             var anfrage = new TseSignaturAnfrage
             {
                 KasseId = beleg.KasseId,
-                ProzessTyp = "Kassenbeleg-V1",
+                ProzessTyp = ProzessTypFuer(beleg),
                 ProzessDaten = BaueProzessDaten(beleg),
                 StartZeitpunkt = beleg.StartZeitpunkt
             };
-            var tseErgebnis = await _tse.SigniereVorgangAsync(anfrage, abbruch).ConfigureAwait(false);
-            if (!tseErgebnis.Erfolgreich)
+
+            TseSignaturErgebnis? tseErgebnis = null;
+            string? tseFehler = null;
+            try
             {
-                throw new InvalidOperationException(
-                    $"TSE-Signatur fehlgeschlagen ({_tse.ProviderName}): {tseErgebnis.Fehler}");
+                tseErgebnis = await _tse.SigniereVorgangAsync(anfrage, abbruch).ConfigureAwait(false);
+                if (!tseErgebnis.Erfolgreich)
+                {
+                    tseFehler = tseErgebnis.Fehler;
+                    tseErgebnis = null;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                tseFehler = ex.Message;
             }
 
-            beleg.EndZeitpunkt = tseErgebnis.TseEndZeit == default ? DateTime.Now : tseErgebnis.TseEndZeit;
-            beleg.Status = FiskalBelegStatus.Abgeschlossen;
+            if (tseErgebnis != null)
+            {
+                beleg.EndZeitpunkt = tseErgebnis.TseEndZeit == default ? DateTime.Now : tseErgebnis.TseEndZeit;
+                beleg.Status = FiskalBelegStatus.Abgeschlossen;
+            }
+            else
+            {
+                beleg.EndZeitpunkt = DateTime.Now;
+                beleg.Status = FiskalBelegStatus.Abgebrochen;
+                beleg.TseFehler = string.IsNullOrWhiteSpace(tseFehler) ? "Unbekannter TSE-Fehler" : tseFehler;
+            }
 
             await using var connection = await _database.CreateConnectionAsync(abbruch).ConfigureAwait(false);
             await using var transaktion = await connection.BeginTransactionAsync(abbruch).ConfigureAwait(false);
@@ -77,26 +97,49 @@ namespace Bewirtung.Fiskal
                     await InsertSteuerAsync(connection, transaktion, steuer, abbruch).ConfigureAwait(false);
                 }
 
-                var signatur = ErstelleSignatur(beleg.Id, tseErgebnis);
-                beleg.Signatur = signatur;
-                await InsertSignaturAsync(connection, transaktion, signatur, abbruch).ConfigureAwait(false);
+                if (tseErgebnis != null)
+                {
+                    var signatur = ErstelleSignatur(beleg.Id, tseErgebnis);
+                    beleg.Signatur = signatur;
+                    await InsertSignaturAsync(connection, transaktion, signatur, abbruch).ConfigureAwait(false);
+                }
 
                 await transaktion.CommitAsync(abbruch).ConfigureAwait(false);
-                return beleg;
             }
             catch
             {
                 await transaktion.RollbackAsync(abbruch).ConfigureAwait(false);
                 throw;
             }
+
+            if (tseErgebnis == null)
+            {
+                throw new InvalidOperationException(
+                    $"TSE-Signatur fehlgeschlagen ({_tse.ProviderName}): {tseFehler}. " +
+                    $"Beleg {beleg.BelegNummer} wurde ohne Signatur gespeichert.");
+            }
+
+            return beleg;
         }
 
-        private static string BaueProzessDaten(FiskalBeleg beleg)
+        internal static string ProzessTypFuer(FiskalBeleg beleg) =>
+            beleg.VorgangsTyp == FiskalVorgangsTyp.Bestellung ? "Bestellung-V1" : "Kassenbeleg-V1";
+
+        internal static string BaueProzessDaten(FiskalBeleg beleg)
         {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            if (beleg.VorgangsTyp == FiskalVorgangsTyp.Bestellung)
+            {
+                // Bestellung-V1 (DSFinV-K Anhang): je Position "Menge;"Bezeichnung";Preis",
+                // Positionen durch Zeilenumbruch getrennt; Stornierungen mit negativer Menge.
+                return string.Join("\r", beleg.Positionen.Select(p =>
+                    $"{p.Menge.ToString("0.###", inv)};\"{p.Artikel.Replace("\"", "\"\"")}\";{p.EinzelpreisBrutto.ToString("0.00", inv)}"));
+            }
+
             // Vereinfachte Prozessdaten-Darstellung für "Kassenbeleg-V1".
             // Die echte Formatierung übernimmt später der konkrete TSE-Provider
             // bzw. die Cloud-TSE anhand der DSFinV-K-Vorgaben.
-            var brutto = beleg.GesamtBrutto.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var brutto = beleg.GesamtBrutto.ToString(inv);
             var zahlart = beleg.Zahlart == FiskalZahlart.Bar ? "Bar" : "Unbar";
             return $"Beleg^{brutto}^{zahlart}";
         }
@@ -142,10 +185,10 @@ namespace Bewirtung.Fiskal
             command.CommandText = @"
                 INSERT INTO fiskal_beleg
                     (belegnummer, kasseid, bediener, vorgangstyp, status, zahlart,
-                     startzeitpunkt, endzeitpunkt, gesamtbrutto, ursprungsbelegid)
+                     startzeitpunkt, endzeitpunkt, gesamtbrutto, ursprungsbelegid, tsefehler)
                 VALUES
                     (@belegnummer, @kasseid, @bediener, @vorgangstyp, @status, @zahlart,
-                     @startzeitpunkt, @endzeitpunkt, @gesamtbrutto, @ursprungsbelegid)
+                     @startzeitpunkt, @endzeitpunkt, @gesamtbrutto, @ursprungsbelegid, @tsefehler)
                 RETURNING id;";
             command.Parameters.AddWithValue("belegnummer", beleg.BelegNummer);
             command.Parameters.AddWithValue("kasseid", beleg.KasseId);
@@ -157,6 +200,7 @@ namespace Bewirtung.Fiskal
             command.Parameters.AddWithValue("endzeitpunkt", (object?)beleg.EndZeitpunkt ?? DBNull.Value);
             command.Parameters.AddWithValue("gesamtbrutto", beleg.GesamtBrutto);
             command.Parameters.AddWithValue("ursprungsbelegid", (object?)beleg.UrsprungsBelegId ?? DBNull.Value);
+            command.Parameters.AddWithValue("tsefehler", (object?)beleg.TseFehler ?? DBNull.Value);
             var id = await command.ExecuteScalarAsync(abbruch).ConfigureAwait(false);
             return Convert.ToInt64(id!);
         }
@@ -237,6 +281,35 @@ namespace Bewirtung.Fiskal
 
         // ----- Lesen -----
 
+        /// <summary>
+        /// Liefert je Kasse alle Kalendertage mit Belegen bis (exklusive) zum angegebenen Zeitpunkt,
+        /// aufsteigend sortiert. Grundlage für die fortlaufende Kassenabschlussnummer (Z_NR).
+        /// </summary>
+        public Dictionary<string, List<DateTime>> GetBelegTageJeKasse(DateTime bisExklusive)
+        {
+            var result = new Dictionary<string, List<DateTime>>();
+            using var connection = _database.CreateConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT DISTINCT kasseid, startzeitpunkt::date AS tag
+                FROM fiskal_beleg
+                WHERE startzeitpunkt < @bis
+                ORDER BY kasseid, tag;";
+            command.Parameters.AddWithValue("bis", bisExklusive);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var kasse = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+                if (!result.TryGetValue(kasse, out var tage))
+                {
+                    tage = new List<DateTime>();
+                    result[kasse] = tage;
+                }
+                tage.Add(reader.GetDateTime(1).Date);
+            }
+            return result;
+        }
+
         /// <summary>Lädt alle Belege eines Zeitraums (ohne Positionen) für Übersicht/Export.</summary>
         public List<FiskalBeleg> GetBelege(DateTime vonInklusive, DateTime bisExklusive, string? kasseId = null)
         {
@@ -245,7 +318,7 @@ namespace Bewirtung.Fiskal
             using var command = connection.CreateCommand();
             command.CommandText = @"
                 SELECT id, belegnummer, kasseid, bediener, vorgangstyp, status, zahlart,
-                       startzeitpunkt, endzeitpunkt, gesamtbrutto, ursprungsbelegid
+                       startzeitpunkt, endzeitpunkt, gesamtbrutto, ursprungsbelegid, tsefehler
                 FROM fiskal_beleg
                 WHERE startzeitpunkt >= @von AND startzeitpunkt < @bis
                   AND (@kasseid IS NULL OR kasseid = @kasseid)
@@ -276,7 +349,8 @@ namespace Bewirtung.Fiskal
             StartZeitpunkt = reader.GetDateTime(7),
             EndZeitpunkt = reader.IsDBNull(8) ? DateTime.MinValue : reader.GetDateTime(8),
             GesamtBrutto = reader.GetDecimal(9),
-            UrsprungsBelegId = reader.IsDBNull(10) ? null : reader.GetInt64(10)
+            UrsprungsBelegId = reader.IsDBNull(10) ? null : reader.GetInt64(10),
+            TseFehler = reader.IsDBNull(11) ? null : reader.GetString(11)
         };
 
         /// <summary>

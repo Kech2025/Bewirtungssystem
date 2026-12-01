@@ -18,12 +18,13 @@ CREATE TABLE public.fiskal_beleg (
 	kasseid text NOT NULL,
 	bediener text,
 	vorgangstyp integer NOT NULL DEFAULT 0,   -- 0=Beleg, 1=Storno, 2=Korrektur
-	status integer NOT NULL DEFAULT 0,        -- 0=Offen, 1=Abgeschlossen, 2=Abgebrochen
+	status integer NOT NULL DEFAULT 0,        -- 0=Offen, 1=Abgeschlossen, 2=Abgebrochen (nicht signiert)
 	zahlart integer NOT NULL DEFAULT 0,       -- 0=Bar, 1=Unbar
 	startzeitpunkt timestamp without time zone NOT NULL,
 	endzeitpunkt timestamp without time zone,
 	gesamtbrutto numeric(12,2) NOT NULL DEFAULT 0,
-	ursprungsbelegid integer
+	ursprungsbelegid integer,
+	tsefehler text                            -- Fehlertext, falls TSE-Signatur fehlgeschlagen
 );
 
 -- 2. Positionszeilen eines Belegs - entspricht DSFinV-K lines.csv

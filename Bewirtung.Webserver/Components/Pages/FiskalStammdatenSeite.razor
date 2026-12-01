@@ -1,0 +1,166 @@
+@page "/fiskal-stammdaten"
+@rendermode RenderMode.InteractiveServer
+@using Bewirtung.Fiskal
+@using Bewirtung.Webserver.Data
+@inject FiskalStammdatenRepository StammRepo
+@inject SessionState Session
+
+<PageTitle>Fiskal-Stammdaten</PageTitle>
+
+<AdminGuard />
+
+<h1>Fiskal-Stammdaten (DSFinV-K)</h1>
+
+@if (!Session.IstAdmin)
+{
+	return;
+}
+
+@if (_fehler is not null)
+{
+	<div class="alert alert-danger">@_fehler</div>
+}
+@if (_meldung is not null)
+{
+	<div class="alert alert-success">@_meldung</div>
+}
+
+@if (_s is null)
+{
+	<p><em>Lade…</em></p>
+}
+else
+{
+	var fehlend = _s.FehlendePflichtangaben();
+	@if (fehlend.Count > 0)
+	{
+		<div class="alert alert-warning">Für einen prüfungskonformen Export fehlen: @string.Join(", ", fehlend)</div>
+	}
+
+	<div class="row g-4">
+		<div class="col-lg-6">
+			<div class="card">
+				<div class="card-header"><strong>Kasseninhaber / Unternehmen</strong></div>
+				<div class="card-body">
+					@Feld("Name", () => _s.Name, v => _s.Name = v)
+					@Feld("Straße", () => _s.Strasse, v => _s.Strasse = v)
+					@Feld("PLZ", () => _s.Plz, v => _s.Plz = v)
+					@Feld("Ort", () => _s.Ort, v => _s.Ort = v)
+					@Feld("Land (ISO 3166-1 alpha-3)", () => _s.Land, v => _s.Land = v)
+					@Feld("Steuernummer", () => _s.SteuerNummer, v => _s.SteuerNummer = v)
+					@Feld("USt-IdNr.", () => _s.UstId, v => _s.UstId = v)
+				</div>
+			</div>
+		</div>
+		<div class="col-lg-6">
+			<div class="card">
+				<div class="card-header"><strong>Standort</strong></div>
+				<div class="card-body">
+					@Feld("Bezeichnung", () => _s.LocName, v => _s.LocName = v)
+					@Feld("Straße", () => _s.LocStrasse, v => _s.LocStrasse = v)
+					@Feld("PLZ", () => _s.LocPlz, v => _s.LocPlz = v)
+					@Feld("Ort", () => _s.LocOrt, v => _s.LocOrt = v)
+					@Feld("Land (ISO 3166-1 alpha-3)", () => _s.LocLand, v => _s.LocLand = v)
+					@Feld("USt-IdNr. Standort", () => _s.LocUstId, v => _s.LocUstId = v)
+				</div>
+			</div>
+		</div>
+		<div class="col-lg-6">
+			<div class="card">
+				<div class="card-header"><strong>Kassensystem</strong></div>
+				<div class="card-body">
+					@Feld("Hersteller", () => _s.KasseBrand, v => _s.KasseBrand = v)
+					@Feld("Modell", () => _s.KasseModell, v => _s.KasseModell = v)
+					@Feld("Seriennummer", () => _s.KasseSerienNr, v => _s.KasseSerienNr = v)
+					@Feld("Software-Hersteller", () => _s.KasseSwBrand, v => _s.KasseSwBrand = v)
+					@Feld("Software-Version", () => _s.KasseSwVersion, v => _s.KasseSwVersion = v)
+					@Feld("Basiswährung (ISO 4217)", () => _s.KasseBasisWaehrung, v => _s.KasseBasisWaehrung = v)
+				</div>
+			</div>
+		</div>
+		<div class="col-lg-6">
+			<div class="card">
+				<div class="card-header"><strong>TSE</strong></div>
+				<div class="card-body">
+					@Feld("Seriennummer (Hex)", () => _s.TseSerial, v => _s.TseSerial = v)
+					@Feld("Signaturalgorithmus", () => _s.TseSigAlgo, v => _s.TseSigAlgo = v)
+					@Feld("Zeitformat (unixTime / utcTime / generalizedTime)", () => _s.TseZeitformat, v => _s.TseZeitformat = v)
+					@Feld("Encoding Prozessdaten", () => _s.TsePdEncoding, v => _s.TsePdEncoding = v)
+					@Feld("Public Key (Base64)", () => _s.TsePublicKey, v => _s.TsePublicKey = v, true)
+					@Feld("Zertifikat Teil I (Base64)", () => _s.TseZertifikatI, v => _s.TseZertifikatI = v, true)
+					@Feld("Zertifikat Teil II (Base64)", () => _s.TseZertifikatII, v => _s.TseZertifikatII = v, true)
+					<div class="form-text">Die Werte stehen im fiskaly-Dashboard bei der TSS.</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<div class="d-flex gap-2 mt-4">
+		<button class="btn btn-primary" disabled="@_laeuft" @onclick="SpeichernAsync">Speichern</button>
+	</div>
+	@if (_s.GeaendertVon.Length > 0)
+	{
+		<div class="form-text mt-2">Zuletzt geändert @_s.GeaendertAm.ToLocalTime().ToString("g") von @_s.GeaendertVon</div>
+	}
+}
+
+@code {
+	private FiskalStammdaten? _s;
+	private string? _fehler;
+	private string? _meldung;
+	private bool _laeuft;
+
+	protected override async Task OnInitializedAsync()
+	{
+		if (Session.IstAdmin)
+			await LadenAsync();
+	}
+
+	private async Task LadenAsync()
+	{
+		try
+		{
+			_s = await StammRepo.LadenAsync();
+		}
+		catch (Exception ex)
+		{
+			_fehler = "Laden fehlgeschlagen: " + ex.Message;
+		}
+	}
+
+	private RenderFragment Feld(string label, Func<string> get, Action<string> set, bool mehrzeilig = false) => __builder =>
+	{
+		<div class="mb-2">
+			<label class="form-label">@label</label>
+			@if (mehrzeilig)
+			{
+				<textarea class="form-control" rows="2" value="@get()" @onchange="e => set(e.Value?.ToString() ?? string.Empty)"></textarea>
+			}
+			else
+			{
+				<input class="form-control" value="@get()" @onchange="e => set(e.Value?.ToString() ?? string.Empty)" />
+			}
+		</div>
+	};
+
+	private async Task SpeichernAsync()
+	{
+		if (_s is null) return;
+		_fehler = _meldung = null;
+		_laeuft = true;
+		try
+		{
+			await StammRepo.SpeichernAsync(_s, Session.AngemeldeterBenutzer?.Name ?? "unbekannt");
+			_meldung = "Gespeichert.";
+			await LadenAsync();
+		}
+		catch (Exception ex)
+		{
+			_fehler = "Speichern fehlgeschlagen: " + ex.Message;
+		}
+		finally
+		{
+			_laeuft = false;
+		}
+	}
+}

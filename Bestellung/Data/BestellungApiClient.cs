@@ -246,6 +246,9 @@ public class BestellungRequest
     public decimal Gesamtpreis { get; set; }
     public int TischNummer { get; set; }
     public bool Aenderung { get; set; }
+
+    /// <summary>Kassen-/Handy-Kennung für die TSE-Buchung der Bestellpositionen.</summary>
+    public string? HandyName { get; set; }
     public List<BestellungPosition> Positionen { get; set; } = new();
 }
 

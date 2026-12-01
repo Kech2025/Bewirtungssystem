@@ -144,6 +144,69 @@ static FiskalBeleg BaueFiskalBeleg(NpgsqlConnection connection, List<long> auftr
     return beleg;
 }
 
+// Baut einen Fiskalvorgang "Bestellung" aus den tatsächlich gebuchten Mengenänderungen
+// (positiv = Bestellung/Erhöhung, negativ = Storno/Verringerung).
+static FiskalBeleg BaueFiskalBelegBestellung(NpgsqlConnection connection,
+    List<(long PreislisteId, decimal Preis, int Menge)> deltas, string? handyName)
+{
+    var beleg = new FiskalBeleg
+    {
+        KasseId = string.IsNullOrWhiteSpace(handyName) ? "UNBEKANNT" : handyName!,
+        Bediener = handyName ?? string.Empty,
+        VorgangsTyp = FiskalVorgangsTyp.Bestellung,
+        Zahlart = FiskalZahlart.Bar,
+        StartZeitpunkt = DateTime.Now
+    };
+
+    var positionsNr = 0;
+    foreach (var d in deltas)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = @"
+            SELECT p.Name, COALESCE(m.mwst, 0)
+            FROM GlobalePreisliste p
+            LEFT JOIN Mwst m ON m.Preiskategorie = p.Preiskategorie
+            WHERE p.Id = @id;";
+        cmd.Parameters.AddWithValue("@id", (int)d.PreislisteId);
+        var artikel = string.Empty;
+        var satz = 0m;
+        using (var reader = cmd.ExecuteReader())
+        {
+            if (reader.Read())
+            {
+                artikel = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+                satz = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
+            }
+        }
+        beleg.Positionen.Add(new FiskalBelegPosition
+        {
+            PositionsNummer = ++positionsNr,
+            Artikel = artikel,
+            Menge = d.Menge,
+            EinzelpreisBrutto = d.Preis,
+            GesamtBrutto = d.Preis * d.Menge,
+            MwstSatz = satz
+        });
+    }
+
+    foreach (var gruppe in beleg.Positionen.GroupBy(p => p.MwstSatz))
+    {
+        var brutto = gruppe.Sum(p => p.GesamtBrutto);
+        var satz = gruppe.Key;
+        var netto = satz > 0 ? Math.Round(brutto / (1 + satz / 100m), 2) : brutto;
+        beleg.SteuerPositionen.Add(new FiskalSteuerPosition
+        {
+            SteuerSchluessel = satz == 19m ? 1 : satz == 7m ? 2 : 0,
+            MwstSatz = satz,
+            Brutto = brutto,
+            Netto = netto,
+            Steuer = brutto - netto
+        });
+    }
+    beleg.GesamtBrutto = beleg.Positionen.Sum(p => p.GesamtBrutto);
+    return beleg;
+}
+
 // Baut einen Fiskalbeleg für eine Teilzahlung aus den tatsächlich bezahlten Teilmengen.
 static FiskalBeleg BaueFiskalBelegTeilzahlung(NpgsqlConnection connection, NpgsqlTransaction transaction, TeilzahlenRequest req)
 {
@@ -460,7 +523,7 @@ app.MapGet("/api/speisekarte", (int datum, long vereinId) =>
 });
 
 // POST /api/bestellung  -> Schreibt einen Bewirtungsauftrag samt Positionen und liefert die AuftragId.
-app.MapPost("/api/bestellung", (BestellungRequest bestellung) =>
+app.MapPost("/api/bestellung", async (BestellungRequest bestellung, FiskalRepository fiskal) =>
 {
     if (bestellung is null || bestellung.Positionen is null || bestellung.Positionen.Count == 0)
     {
@@ -468,6 +531,8 @@ app.MapPost("/api/bestellung", (BestellungRequest bestellung) =>
     }
 
     long auftragId;
+    var tseDeltas = new List<(long PreislisteId, decimal Preis, int Menge)>();
+    FiskalBeleg? bestellBeleg = null;
     using var connection = OpenConnection();
     {
         using (var transaction = connection.BeginTransaction())
@@ -541,9 +606,17 @@ app.MapPost("/api/bestellung", (BestellungRequest bestellung) =>
                 foreach (var pos in bestellung.Positionen)
                 {
                     // Änderungsmodus: Menge vorhandener offener Positionen anpassen statt neue Zeile zu schreiben.
-                    if (bestellung.Aenderung && AendereVorhandenePosition(connection, transaction, bestellung, pos))
+                    if (bestellung.Aenderung && AendereVorhandenePosition(connection, transaction, bestellung, pos, out var angewendet))
                     {
+                        if (angewendet != 0)
+                        {
+                            tseDeltas.Add((pos.PreislisteId, pos.Preis, angewendet));
+                        }
                         continue;
+                    }
+                    if ((int)pos.Menge != 0)
+                    {
+                        tseDeltas.Add((pos.PreislisteId, pos.Preis, (int)pos.Menge));
                     }
 
                     using var posCmd = connection.CreateCommand();
@@ -571,8 +644,28 @@ app.MapPost("/api/bestellung", (BestellungRequest bestellung) =>
                 throw;
             }
         }
+
+        if (tseDeltas.Count > 0)
+        {
+            bestellBeleg = BaueFiskalBelegBestellung(connection, tseDeltas, bestellung.HandyName);
+        }
     }
-    return Results.Ok(new { AuftragId = auftragId });
+
+    // Bestellpositionen (+ und -) als eigenen TSE-Vorgang "Bestellung-V1" buchen.
+    // Ein TSE-Fehler verhindert die Bestellung nicht; der Vorgang wird unsigniert gespeichert.
+    string? tseWarnung = null;
+    if (bestellBeleg is not null)
+    {
+        try
+        {
+            await fiskal.SpeichereBelegMitSignaturAsync(bestellBeleg);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            tseWarnung = ex.Message;
+        }
+    }
+    return Results.Ok(new { AuftragId = auftragId, TseWarnung = tseWarnung });
 });
 
 // GET /api/bestellung/offen?termin=YYYYMMDD&tisch=5
@@ -601,7 +694,14 @@ app.MapGet("/api/bestellung/offen", (int termin, int tisch) =>
 
     if (auftragIds.Count == 0)
     {
-        return Results.Ok(null as object);
+        //return Results.Json<object?>(null);
+        return Results.Ok(new
+        {
+            AuftragId = 0L,
+            AuftragIds = Array.Empty<long>(),
+            Gesamtpreis = 0m,
+            Positionen = Array.Empty<object>()
+        });
     }
 
     var inClause = string.Join(",", auftragIds.Select((_, i) => $"@id{i}"));
@@ -1231,8 +1331,9 @@ app.Run();
 // Passt im Änderungsmodus die Menge vorhandener offener Positionen (gleiche Speisekartenposition)
 // an. Liefert false, wenn keine passende Position existiert (dann wird neu eingefügt).
 static bool AendereVorhandenePosition(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction,
-    BestellungRequest bestellung, BestellungPosition pos)
+    BestellungRequest bestellung, BestellungPosition pos, out int angewendet)
 {
+    angewendet = 0;
     var zeilen = new List<(int AuftragId, int PosNr, int Menge, int Bezahlt)>();
     using (var cmd = connection.CreateCommand())
     {
@@ -1292,6 +1393,7 @@ static bool AendereVorhandenePosition(Npgsql.NpgsqlConnection connection, Npgsql
     {
         // Erhöhung: zur jüngsten offenen Position addieren.
         AktualisiereMenge(connection, transaction, zeilen[0].AuftragId, zeilen[0].PosNr, zeilen[0].Menge + delta, zeilen[0].Bezahlt);
+        angewendet = delta;
         return true;
     }
 
@@ -1306,6 +1408,7 @@ static bool AendereVorhandenePosition(Npgsql.NpgsqlConnection connection, Npgsql
         var abzug = Math.Min(rest, z.Menge - z.Bezahlt);
         AktualisiereMenge(connection, transaction, z.AuftragId, z.PosNr, z.Menge - abzug, z.Bezahlt);
         rest -= abzug;
+        angewendet -= abzug;
     }
     return true;
 }
@@ -1324,7 +1427,7 @@ static void AktualisiereMenge(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlT
     cmd.ExecuteNonQuery();
 }
 
-record BestellungRequest(int Bewirtungstermin, long UserId, decimal Gesamtpreis, int TischNummer, List<BestellungPosition> Positionen, bool Aenderung = false);
+record BestellungRequest(int Bewirtungstermin, long UserId, decimal Gesamtpreis, int TischNummer, List<BestellungPosition> Positionen, bool Aenderung = false, string? HandyName = null);
 record BestellungPosition(long PreislisteId, long ZusatzId, decimal Preis, decimal Menge, string? Besonderheit = null, string? OriginalBesonderheit = null);
 record BezahlenRequest(long AuftragId, decimal Betrag, List<long>? AuftragIds = null, string? HandyName = null);
 record TeilzahlenRequest(decimal Betrag, List<TeilzahlenPosition> Positionen, string? HandyName = null);

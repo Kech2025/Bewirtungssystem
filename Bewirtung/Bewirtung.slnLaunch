@@ -1,0 +1,17 @@
+[
+  {
+    "Name": "Handy",
+    "Projects": [
+      {
+        "Path": "..\\Bewirtung.Api\\Bewirtung.Api.csproj",
+        "Action": "Start",
+        "DebugTarget": "Bewirtung.Api"
+      },
+      {
+        "Path": "..\\Bestellung\\Bestellung.csproj",
+        "Action": "Start",
+        "DebugTarget": "Phone Xh-DPI 4.65in - API 36.0 (Android 16.0 - API 36)"
+      }
+    ]
+  }
+]
