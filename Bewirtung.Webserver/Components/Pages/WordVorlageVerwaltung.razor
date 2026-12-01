@@ -29,12 +29,20 @@
 			}
 		</div>
 
+		<div class="mb-3">
+			<label class="form-label" for="fusstext">Fusstext</label>
+			<textarea id="fusstext" class="form-control" rows="3" @bind="_fusstext"></textarea>
+		</div>
+
 		<div class="mb-3 d-flex gap-2">
 			<button class="btn btn-primary" disabled="@(!_vorlageVorhanden)" @onclick="Herunterladen">
 				Vorlage herunterladen
 			</button>
 			<button class="btn btn-secondary" @onclick="UploadOeffnen">
 				@(_vorlageVorhanden ? "Vorlage ersetzen" : "Vorlage hochladen")
+			</button>
+			<button class="btn btn-outline-primary" disabled="@(!_vorlageVorhanden)" @onclick="FusstextSpeichern">
+				Fusstext speichern
 			</button>
 		</div>
 
@@ -75,6 +83,7 @@
 @code {
 	private bool _vorlageVorhanden;
 	private string _dateiname = string.Empty;
+	private string _fusstext = string.Empty;
 
 	private bool _uploadOffen;
 
@@ -99,6 +108,28 @@
 		var vorlage = VorlageRepo.Get();
 		_vorlageVorhanden = vorlage != null && vorlage.Inhalt.Length > 0;
 		_dateiname = vorlage?.Dateiname ?? string.Empty;
+		_fusstext = vorlage?.Fusszeile ?? string.Empty;
+	}
+
+	private void FusstextSpeichern()
+	{
+		_meldung = null;
+		_fehler = null;
+		try
+		{
+			if (VorlageRepo.SaveFusszeile(_fusstext))
+			{
+				_meldung = "Fusstext wurde gespeichert.";
+			}
+			else
+			{
+				_fehler = "Es ist keine Vorlage vorhanden. Der Fusstext wird beim Hochladen der Vorlage gespeichert.";
+			}
+		}
+		catch (Exception ex)
+		{
+			_fehler = "Fusstext konnte nicht gespeichert werden: " + ex.Message;
+		}
 	}
 
 	private void UploadOeffnen()
@@ -159,7 +190,7 @@
 			await stream.CopyToAsync(ms);
 			var inhalt = ms.ToArray();
 
-			VorlageRepo.Save(datei.Name, inhalt);
+			VorlageRepo.Save(datei.Name, inhalt, _fusstext);
 			StatusLaden();
 			_uploadOffen = false;
 			_meldung = "Vorlage wurde in der Datenbank gespeichert.";

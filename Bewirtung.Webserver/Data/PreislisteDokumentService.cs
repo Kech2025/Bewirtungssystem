@@ -34,7 +34,7 @@ namespace Bewirtung.Webserver.Data
             {
                 return null;
             }
-
+            string fusszeile = vorlage.Fusszeile;
             var speisen = zeilen
                 .Where(z => z.KategorieText == "Speisen")
                 .ToList();
@@ -58,7 +58,7 @@ namespace Bewirtung.Webserver.Data
                 {
                     if (textElement.Text.Contains("Termin"))
                     {
-                        textElement.Text = textElement.Text.Replace("Termin", druckTitel);
+                        textElement.Text = textElement.Text.Replace("Termin", druckTitel + Environment.NewLine + Environment.NewLine + fusszeile);
                     }
                     if (textElement.Text.Contains("Verein"))
                     {

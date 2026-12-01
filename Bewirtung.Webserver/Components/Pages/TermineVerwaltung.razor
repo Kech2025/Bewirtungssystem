@@ -35,57 +35,57 @@ else
 					<div class="termin-auswahl">
 						<div class="calendar">
 							<div class="calendar-header">
-							<button class="btn btn-sm btn-outline-secondary" @onclick="VorherigerMonat">&laquo;</button>
-							<span class="calendar-title">@_angezeigterMonat.ToString("MMMM yyyy")</span>
-							<button class="btn btn-sm btn-outline-secondary" @onclick="NaechsterMonat">&raquo;</button>
-						</div>
-						<table class="calendar-table">
-							<thead>
-								<tr>
-									@foreach (var tag in _wochentage)
-									{
-										<th>@tag</th>
-									}
-								</tr>
-							</thead>
-							<tbody>
-								@foreach (var woche in Wochen())
-								{
+								<button class="btn btn-sm btn-outline-secondary" @onclick="VorherigerMonat">&laquo;</button>
+								<span class="calendar-title">@_angezeigterMonat.ToString("MMMM yyyy")</span>
+								<button class="btn btn-sm btn-outline-secondary" @onclick="NaechsterMonat">&raquo;</button>
+							</div>
+							<table class="calendar-table">
+								<thead>
 									<tr>
-										@foreach (var tag in woche)
+										@foreach (var tag in _wochentage)
 										{
-											@if (tag is null)
-											{
-												<td class="calendar-empty"></td>
-											}
-											else
-											{
-												<td class="calendar-day @(IstAusgewaehlt(tag.Value) ? "selected" : "") @(HatTermin(tag.Value) ? "has-termin" : "")"
-													@onclick="() => TagWaehlen(tag.Value)">
-													@tag.Value.Day
-												</td>
-											}
+											<th>@tag</th>
 										}
 									</tr>
-								}
-									</tbody>
-									</table>
-									</div>
-
-									<div class="termin-verein">
-										<label class="form-label">Verein</label>
-										<select class="form-select" @bind="_selectedVereinId">
-											@foreach (var v in _vereine)
+								</thead>
+								<tbody>
+									@foreach (var woche in Wochen())
+									{
+										<tr>
+											@foreach (var tag in woche)
 											{
-												<option value="@v.Id">@v.Name</option>
+												@if (tag is null)
+												{
+													<td class="calendar-empty"></td>
+												}
+												else
+												{
+													<td class="calendar-day @(IstAusgewaehlt(tag.Value) ? "selected" : "") @(HatTermin(tag.Value) ? "has-termin" : "")"
+														@onclick="() => TagWaehlen(tag.Value)">
+														@tag.Value.Day
+													</td>
+												}
 											}
-										</select>
-									</div>
-									<div class="termin-speichern">
-										<button class="btn btn-primary" @onclick="Speichern">Speichern</button>
-									</div>
-								</div>
-							</div>
+										</tr>
+									}
+								</tbody>
+							</table>
+						</div>
+
+						<div class="termin-verein">
+							<label class="form-label">Verein</label>
+							<select class="form-select" @bind="_selectedVereinId">
+								@foreach (var v in _vereine)
+								{
+									<option value="@v.Id">@v.Name</option>
+								}
+							</select>
+						</div>
+						<div class="termin-speichern">
+							<button class="btn btn-primary" @onclick="Speichern">Speichern</button>
+						</div>
+					</div>
+				</div>
 			</div>
 		</div>
 
@@ -102,15 +102,21 @@ else
 				<ul class="nav nav-tabs mb-3">
 					<li class="nav-item">
 						<button class="nav-link @(ActiveTab == Tab.Speisekarte ? "active" : "")"
-								@onclick="() => ActiveTab = Tab.Speisekarte">Speisekarte</button>
+								@onclick="() => ActiveTab = Tab.Speisekarte">
+							Speisekarte
+						</button>
 					</li>
 					<li class="nav-item">
 						<button class="nav-link @(ActiveTab == Tab.Tische ? "active" : "")"
-								@onclick="() => ActiveTab = Tab.Tische">Tische</button>
+								@onclick="() => ActiveTab = Tab.Tische">
+							Tische
+						</button>
 					</li>
 					<li class="nav-item">
 						<button class="nav-link @(ActiveTab == Tab.Helfer ? "active" : "")"
-								@onclick="() => ActiveTab = Tab.Helfer">Helfer</button>
+								@onclick="() => ActiveTab = Tab.Helfer">
+							Helfer
+						</button>
 					</li>
 				</ul>
 
@@ -664,67 +670,67 @@ else
 		try
 		{
 			var vereinName = _vereine?.FirstOrDefault(v => v.Id == _aktuellerTermin?.VereinId)?.Name ?? string.Empty;
-		var druckTitel = string.IsNullOrEmpty(vereinName) ? "Preisliste" : vereinName;
+			var druckTitel = string.IsNullOrEmpty(vereinName) ? "Preisliste" : DateTime.ParseExact(_aktuellerTermin.BewirtungsDatum.ToString(), "yyyyMMdd", null).ToShortDateString() + " " + vereinName;
 
-		List<SpeisekartenZeile> zeilen = new List<SpeisekartenZeile>();
-		long lastDruckParent = -1;
-		foreach (SpeisekartenZeile zeile in AusgewaehlteZeilen)
-		{
-			if (zeile.PreislisteId == lastDruckParent)
+			List<SpeisekartenZeile> zeilen = new List<SpeisekartenZeile>();
+			long lastDruckParent = -1;
+			foreach (SpeisekartenZeile zeile in AusgewaehlteZeilen)
 			{
-				continue;
+				if (zeile.PreislisteId == lastDruckParent)
+				{
+					continue;
+				}
+				if (zeile.DruckClient == true)
+				{
+					zeilen.Add(zeile);
+					lastDruckParent = -1;
+				}
+				else if (zeile.DruckParent == true)
+				{
+					zeilen.Add(zeile);
+					lastDruckParent = zeile.PreislisteId;
+				}
 			}
-			if (zeile.DruckClient == true)
+
+			var dokument = PreislisteDokument.Erstellen(zeilen.ToList(), druckTitel);
+			if (dokument == null)
 			{
-				zeilen.Add(zeile);
-				lastDruckParent = -1;
+				_speisekarteFehler = "Es ist keine Word-Vorlage in der Datenbank hinterlegt. Bitte zuerst unter \u201EWordvorlage erstellen\u201C eine Vorlage hochladen.";
+				return;
 			}
-			else if (zeile.DruckParent == true)
+
+			_speisekarteFehler = null;
+			var datumText = Termin.FromYyyyMmDd(_aktuellerTermin.BewirtungsDatum).ToString("yyyy-MM-dd");
+			var basisName = $"Preisliste_{druckTitel}_{datumText}";
+			var docxName = $"{basisName}.docx";
+			var pdfName = $"{basisName}.pdf";
+
+			var bewirtungsdatum = DateTime.ParseExact(_aktuellerTermin.BewirtungsDatum.ToString(), "yyyyMMdd", null);
+
+			// Fertige Preisliste als .docx-Datensatz (komplett = 1) in der DB ablegen.
+			VorlageRepo.KompletteSpeichern(docxName, dokument, bewirtungsdatum);
+
+			// .docx über Stirling-PDF in PDF umwandeln.
+			byte[] pdf;
+			try
 			{
-				zeilen.Add(zeile);
-				lastDruckParent = zeile.PreislisteId;
+				pdf = await StirlingPdf.KonvertiereDocxZuPdfAsync(dokument, docxName);
 			}
-		}
+			catch (Exception ex)
+			{
+				_speisekarteFehler = $"Die Umwandlung in PDF ist fehlgeschlagen (Stirling-PDF nicht erreichbar?): {ex.Message}";
+				return;
+			}
 
-		var dokument = PreislisteDokument.Erstellen(zeilen.ToList(), druckTitel);
-		if (dokument == null)
-		{
-			_speisekarteFehler = "Es ist keine Word-Vorlage in der Datenbank hinterlegt. Bitte zuerst unter \u201EWordvorlage erstellen\u201C eine Vorlage hochladen.";
-			return;
-		}
+			// Auch das PDF als Datensatz in der DB ablegen.
+			VorlageRepo.KompletteSpeichern(pdfName, pdf, bewirtungsdatum);
 
-		_speisekarteFehler = null;
-		var datumText = Termin.FromYyyyMmDd(_aktuellerTermin.BewirtungsDatum).ToString("yyyy-MM-dd");
-		var basisName = $"Preisliste_{druckTitel}_{datumText}";
-		var docxName = $"{basisName}.docx";
-		var pdfName = $"{basisName}.pdf";
-
-		var bewirtungsdatum = DateTime.ParseExact(_aktuellerTermin.BewirtungsDatum.ToString(), "yyyyMMdd", null);
-
-		// Fertige Preisliste als .docx-Datensatz (komplett = 1) in der DB ablegen.
-		VorlageRepo.KompletteSpeichern(docxName, dokument, bewirtungsdatum);
-
-		// .docx über Stirling-PDF in PDF umwandeln.
-		byte[] pdf;
-		try
-		{
-			pdf = await StirlingPdf.KonvertiereDocxZuPdfAsync(dokument, docxName);
-		}
-		catch (Exception ex)
-		{
-			_speisekarteFehler = $"Die Umwandlung in PDF ist fehlgeschlagen (Stirling-PDF nicht erreichbar?): {ex.Message}";
-			return;
-		}
-
-		// Auch das PDF als Datensatz in der DB ablegen.
-		VorlageRepo.KompletteSpeichern(pdfName, pdf, bewirtungsdatum);
-
-		// PDF in einem neuen Browserfenster öffnen.
-		var imFensterGeoeffnet = await JS.InvokeAsync<bool>("openPdfInNewWindow", pdf, pdfName);
-		if (!imFensterGeoeffnet)
-		{
-			_speisekarteHinweis = "Das PDF-Fenster wurde vom Browser blockiert. Das PDF wurde stattdessen heruntergeladen. Tipp: Popups für diese Seite erlauben.";
-		}
+			// PDF in einem neuen Browserfenster öffnen.
+			var imFensterGeoeffnet = await JS.InvokeAsync<bool>("openPdfInNewWindow", pdf, pdfName);
+			if (!imFensterGeoeffnet)
+			{
+				_speisekarteHinweis = "Das PDF-Fenster wurde vom Browser blockiert. Das PDF wurde stattdessen heruntergeladen. Tipp: Popups für diese Seite erlauben.";
+			}
 		}
 		finally
 		{

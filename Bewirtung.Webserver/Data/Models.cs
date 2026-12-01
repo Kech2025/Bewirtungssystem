@@ -331,6 +331,7 @@ namespace Bewirtung.Webserver.Data
         public byte[] Inhalt { get; set; } = Array.Empty<byte>();
         public bool Komplett { get;set;} = true;
         public DateTime Bewirtungsdatum { get;set;}
+        public string Fusszeile { get; set; } = string.Empty;
     }
 
     /// <summary>
