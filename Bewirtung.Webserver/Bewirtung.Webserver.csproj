@@ -18,4 +18,8 @@
     <ProjectReference Include="../Bewirtung.Fiskal/Bewirtung.Fiskal.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="gdpdu-01-09-2004.dtd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('gdpdu-01-09-2004.dtd')" />
+  </ItemGroup>
+
 </Project>
