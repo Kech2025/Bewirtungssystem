@@ -23,6 +23,9 @@ namespace Bewirtung.Fiskal.Tse
         /// <summary>Client-Id (Kasse) innerhalb der TSS beim Anbieter.</summary>
         public string ClientId { get; set; } = string.Empty;
 
+        /// <summary>Admin-PIN der TSS; benötigt zum automatischen Anlegen von Clients je Handy.</summary>
+        public string AdminPin { get; set; } = string.Empty;
+
         /// <summary>
         /// Master-Key (Base64, 32 Byte) zur Verschlüsselung der in der Datenbank
         /// gespeicherten fiskaly-Zugangsdaten (Tabelle fiskal_tse_konfiguration).

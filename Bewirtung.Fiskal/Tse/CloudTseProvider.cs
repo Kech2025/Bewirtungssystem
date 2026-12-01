@@ -303,9 +303,26 @@ namespace Bewirtung.Fiskal.Tse
                     return handy.ClientId!;
 
                 var neueId = Guid.NewGuid().ToString();
-                using (await SendeAsync(HttpMethod.Put, $"{basis}/tss/{zugang.TssId.Trim()}/client/{neueId}", token,
-                    new { serial_number = handy.Seriennummer }, abbruch).ConfigureAwait(false))
+                try
                 {
+                    if (!string.IsNullOrWhiteSpace(_options.AdminPin))
+                    {
+                        using (await SendeAsync(HttpMethod.Post, $"{basis}/tss/{zugang.TssId.Trim()}/admin/auth", token,
+                            new { admin_pin = _options.AdminPin.Trim() }, abbruch).ConfigureAwait(false))
+                        {
+                        }
+                    }
+                    using (await SendeAsync(HttpMethod.Put, $"{basis}/tss/{zugang.TssId.Trim()}/client/{neueId}", token,
+                        new { serial_number = handy.Seriennummer }, abbruch).ConfigureAwait(false))
+                    {
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Client-Anlage erfordert Admin-Authentifizierung der TSS (PIN). Ohne diese
+                    // wird der konfigurierte Standard-Client verwendet.
+                    _logger.LogWarning(ex, "fiskaly-Client für Handy {Handy} konnte nicht angelegt werden – Standard-Client wird verwendet", handy.Seriennummer);
+                    return standard;
                 }
                 await _clientRepo.SpeichernAsync(handy.Seriennummer, neueId, umgebung, abbruch).ConfigureAwait(false);
                 _logger.LogInformation("fiskaly-Client {Client} für Handy {Handy} ({Umgebung}) angelegt", neueId, handy.Seriennummer, umgebung);
