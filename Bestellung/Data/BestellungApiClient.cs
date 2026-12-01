@@ -52,8 +52,9 @@ public class BestellungApiClient
     {
         var url = $"{ApiConfig.BaseUrl.TrimEnd('/')}/api/bestellung/bezahlen";
         var auftragId = auftragIds is { Count: > 0 } ? auftragIds[0] : 0L;
+        var seriennummer = await HandyIdentitaet.GetSeriennummerAsync();
         var response = await _httpClient.PostAsJsonAsync(
-            url, new { AuftragId = auftragId, Betrag = betrag, AuftragIds = auftragIds, HandyName = handyName }, cancellationToken);
+            url, new { AuftragId = auftragId, Betrag = betrag, AuftragIds = auftragIds, HandyName = handyName, Seriennummer = seriennummer }, cancellationToken);
         response.EnsureSuccessStatusCode();
         var ergebnis = await response.Content.ReadFromJsonAsync<BezahlenErgebnis>(cancellationToken);
         return ergebnis ?? new BezahlenErgebnis();
@@ -96,6 +97,7 @@ public class BestellungApiClient
         {
             Betrag = betrag,
             HandyName = handyName,
+            Seriennummer = await HandyIdentitaet.GetSeriennummerAsync(),
             Positionen = positionen
                 .Where(p => p.TeilMenge > 0m)
                 .Select(p => new { p.AuftragId, p.PosNr, MengeZahlen = p.TeilMenge })
@@ -249,6 +251,9 @@ public class BestellungRequest
 
     /// <summary>Kassen-/Handy-Kennung für die TSE-Buchung der Bestellpositionen.</summary>
     public string? HandyName { get; set; }
+
+    /// <summary>Seriennummer des Handys = Kassen-ID für die TSE.</summary>
+    public string? Seriennummer { get; set; }
     public List<BestellungPosition> Positionen { get; set; } = new();
 }
 

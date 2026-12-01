@@ -136,12 +136,19 @@ namespace Bewirtung.Fiskal
                     $"{p.Menge.ToString("0.###", inv)};\"{p.Artikel.Replace("\"", "\"\"")}\";{p.EinzelpreisBrutto.ToString("0.00", inv)}"));
             }
 
-            // Vereinfachte Prozessdaten-Darstellung für "Kassenbeleg-V1".
-            // Die echte Formatierung übernimmt später der konkrete TSE-Provider
-            // bzw. die Cloud-TSE anhand der DSFinV-K-Vorgaben.
-            var brutto = beleg.GesamtBrutto.ToString(inv);
+            // Kassenbeleg-V1 gemäß DSFinV-K:
+            // Beleg^<Brutto 19%>_<Brutto 7%>_<Brutto 10,7%>_<Brutto 5,5%>_<Brutto 0%>^<Betrag>:<Bar|Unbar>
+            decimal SummeFuer(decimal satz) => beleg.SteuerPositionen.Where(s => s.MwstSatz == satz).Sum(s => s.Brutto);
+            var bekannteSaetze = new[] { 19m, 7m, 10.7m, 5.5m };
+            var nullSatz = beleg.SteuerPositionen.Where(s => !bekannteSaetze.Contains(s.MwstSatz)).Sum(s => s.Brutto);
+            var ust = string.Join("_",
+                SummeFuer(19m).ToString("0.00", inv),
+                SummeFuer(7m).ToString("0.00", inv),
+                SummeFuer(10.7m).ToString("0.00", inv),
+                SummeFuer(5.5m).ToString("0.00", inv),
+                nullSatz.ToString("0.00", inv));
             var zahlart = beleg.Zahlart == FiskalZahlart.Bar ? "Bar" : "Unbar";
-            return $"Beleg^{brutto}^{zahlart}";
+            return $"Beleg^{ust}^{beleg.GesamtBrutto.ToString("0.00", inv)}:{zahlart}";
         }
 
         private static FiskalSignatur ErstelleSignatur(long belegId, TseSignaturErgebnis e) => new()

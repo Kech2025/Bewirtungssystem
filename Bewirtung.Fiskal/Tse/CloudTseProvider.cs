@@ -27,17 +27,21 @@ namespace Bewirtung.Fiskal.Tse
         private static long _signaturZaehler;
 
         private readonly TseKonfigurationRepository? _konfigRepo;
+        private readonly TseClientRepository? _clientRepo;
         private TseKonfiguration? _dbKonfig;
         private DateTime _dbKonfigGeladen;
+        private static readonly SemaphoreSlim ClientSperre = new(1, 1);
 
         public CloudTseProvider(
             IOptions<CloudTseOptions> options,
             ILogger<CloudTseProvider> logger,
-            TseKonfigurationRepository? konfigRepo = null)
+            TseKonfigurationRepository? konfigRepo = null,
+            TseClientRepository? clientRepo = null)
         {
             _options = options.Value;
             _logger = logger;
             _konfigRepo = konfigRepo;
+            _clientRepo = clientRepo;
         }
 
         public string ProviderName =>
@@ -198,18 +202,25 @@ namespace Bewirtung.Fiskal.Tse
             TseKonfiguration zugang,
             CancellationToken abbruch)
         {
+            string? token = null;
+            string? txUrl = null;
+            string clientId = zugang.ClientId.Trim();
+            var gestartet = false;
             try
             {
                 var basis = BasisUrl;
-                var token = await HoleTokenAsync(basis, zugang, abbruch).ConfigureAwait(false);
+                token = await HoleTokenAsync(basis, zugang, abbruch).ConfigureAwait(false);
+                clientId = await ErmittleClientAsync(basis, token, zugang, anfrage.KasseId, abbruch).ConfigureAwait(false);
                 var txId = Guid.NewGuid();
-                var txUrl = $"{basis}/tss/{zugang.TssId.Trim()}/tx/{txId}";
-                var clientId = zugang.ClientId.Trim();
+                txUrl = $"{basis}/tss/{zugang.TssId.Trim()}/tx/{txId}";
 
-                await SendeAsync(HttpMethod.Put, $"{txUrl}?tx_revision=1", token,
-                    new { state = "ACTIVE", client_id = clientId }, abbruch).ConfigureAwait(false);
+                using (await SendeAsync(HttpMethod.Put, $"{txUrl}?tx_revision=1", token,
+                    new { state = "ACTIVE", client_id = clientId }, abbruch).ConfigureAwait(false))
+                {
+                }
+                gestartet = true;
 
-                var antwort = await SendeAsync(HttpMethod.Put, $"{txUrl}?tx_revision=2", token,
+                using var antwort = await SendeAsync(HttpMethod.Put, $"{txUrl}?tx_revision=2", token,
                     new
                     {
                         state = "FINISHED",
@@ -244,7 +255,65 @@ namespace Bewirtung.Fiskal.Tse
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "fiskaly-Signatur fehlgeschlagen");
+                if (gestartet && token != null && txUrl != null)
+                {
+                    // Offene Transaktion in der TSE abbrechen, damit sie nicht ACTIVE bleibt.
+                    try
+                    {
+                        using (await SendeAsync(HttpMethod.Put, $"{txUrl}?tx_revision=2", token,
+                            new { state = "CANCELLED", client_id = clientId }, CancellationToken.None).ConfigureAwait(false))
+                        {
+                        }
+                    }
+                    catch (Exception cex)
+                    {
+                        _logger.LogWarning(cex, "fiskaly-Transaktion {Tx} konnte nicht abgebrochen werden", txUrl);
+                    }
+                }
                 return new TseSignaturErgebnis { Erfolgreich = false, Fehler = ex.Message, ProzessTyp = anfrage.ProzessTyp };
+            }
+        }
+
+        /// <summary>
+        /// Liefert den fiskaly-Client des Handys (Seriennummer = KasseId). Ist noch keiner für die
+        /// aktive Umgebung hinterlegt, wird er in der TSS angelegt und in der Tabelle handy gespeichert.
+        /// Unbekannte KasseId (z. B. alte App ohne Seriennummer) nutzt den konfigurierten Standard-Client.
+        /// </summary>
+        private async Task<string> ErmittleClientAsync(
+            string basis, string token, TseKonfiguration zugang, string kasseId, CancellationToken abbruch)
+        {
+            var standard = zugang.ClientId.Trim();
+            if (_clientRepo == null || string.IsNullOrWhiteSpace(kasseId))
+                return standard;
+
+            var umgebung = string.IsNullOrWhiteSpace(zugang.Umgebung) ? "test" : zugang.Umgebung;
+            await ClientSperre.WaitAsync(abbruch).ConfigureAwait(false);
+            try
+            {
+                var handy = await _clientRepo.LadeAsync(kasseId.Trim(), abbruch).ConfigureAwait(false);
+                if (handy == null)
+                {
+                    _logger.LogWarning("Kasse {Kasse} ist kein registriertes Handy – Standard-Client wird verwendet", kasseId);
+                    return standard;
+                }
+                if (handy.Abgemeldet)
+                    throw new InvalidOperationException($"Handy {kasseId} ist abgemeldet und darf nicht signieren.");
+
+                if (!string.IsNullOrWhiteSpace(handy.ClientId) && handy.Umgebung == umgebung)
+                    return handy.ClientId!;
+
+                var neueId = Guid.NewGuid().ToString();
+                using (await SendeAsync(HttpMethod.Put, $"{basis}/tss/{zugang.TssId.Trim()}/client/{neueId}", token,
+                    new { serial_number = handy.Seriennummer }, abbruch).ConfigureAwait(false))
+                {
+                }
+                await _clientRepo.SpeichernAsync(handy.Seriennummer, neueId, umgebung, abbruch).ConfigureAwait(false);
+                _logger.LogInformation("fiskaly-Client {Client} für Handy {Handy} ({Umgebung}) angelegt", neueId, handy.Seriennummer, umgebung);
+                return neueId;
+            }
+            finally
+            {
+                ClientSperre.Release();
             }
         }
 

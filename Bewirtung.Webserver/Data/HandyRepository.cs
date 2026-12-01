@@ -18,7 +18,7 @@ namespace Bewirtung.Webserver.Data
             using var connection = _database.CreateConnection();
             using var command = connection.CreateCommand();
             command.CommandText = @"
-                SELECT seriennummer, frei, userid, activated, name, terminated, bestellung
+                SELECT seriennummer, frei, userid, activated, name, terminated, bestellung, tse_client_id, tse_client_umgebung
                 FROM handy
                 ORDER BY name;";
             using var reader = command.ExecuteReader();
@@ -32,7 +32,9 @@ namespace Bewirtung.Webserver.Data
                     Activated = reader.IsDBNull(3) ? null : reader.GetDateTime(3),
                     Name = reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
                     Terminated = reader.IsDBNull(5) ? null : reader.GetDateTime(5),
-                    Bestellung = !reader.IsDBNull(6) && reader.GetBoolean(6)
+                    Bestellung = !reader.IsDBNull(6) && reader.GetBoolean(6),
+                    TseClientId = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                    TseClientUmgebung = reader.IsDBNull(8) ? string.Empty : reader.GetString(8)
                 });
             }
             return result;

@@ -20,6 +20,8 @@ builder.Services.AddSingleton<FiskalDatabase>(_ =>
 builder.Services.AddSingleton(sp => new TseKonfigurationRepository(
     sp.GetRequiredService<FiskalDatabase>().ConnectionString,
     builder.Configuration["CloudTse:MasterKey"]));
+builder.Services.AddSingleton(sp => new TseClientRepository(
+    sp.GetRequiredService<FiskalDatabase>().ConnectionString));
 builder.Services.AddSingleton<FiskalRepository>();
 
 var app = builder.Build();
@@ -67,13 +69,41 @@ static DateTime FromYyyyMmDd(int value)
 static int ToYyyyMmDd(DateTime date) =>
     date.Year * 10000 + date.Month * 100 + date.Day;
 
+// Kassen-ID für Fiskalbelege: Handy-Seriennummer (stabil), Fallback Handy-Name für ältere Apps.
+static string KasseVon(string? seriennummer, string? handyName) =>
+    !string.IsNullOrWhiteSpace(seriennummer) ? seriennummer.Trim()
+    : !string.IsNullOrWhiteSpace(handyName) ? handyName.Trim() : "UNBEKANNT";
+
+// Prüft, ob ein übermitteltes Handy registriert und nicht abgemeldet ist. Liefert Fehlertext oder null.
+string? PruefeHandy(string? seriennummer)
+{
+    if (string.IsNullOrWhiteSpace(seriennummer))
+    {
+        return null;
+    }
+    using var connection = OpenConnection();
+    using var cmd = connection.CreateCommand();
+    cmd.CommandText = "SELECT terminated FROM handy WHERE seriennummer = @s LIMIT 1;";
+    cmd.Parameters.AddWithValue("@s", seriennummer.Trim());
+    using var reader = cmd.ExecuteReader();
+    if (!reader.Read())
+    {
+        return "Handy ist nicht registriert.";
+    }
+    if (!reader.IsDBNull(0) && reader.GetDateTime(0) <= DateTime.Now)
+    {
+        return "Handy ist abgemeldet.";
+    }
+    return null;
+}
+
 // Baut aus den bezahlten Aufträgen einen fiskalischen Beleg (Kopf, Positionen,
 // Steueraufteilung) für die TSE-Signatur. Nutzt die vorhandene offene Verbindung.
 static FiskalBeleg BaueFiskalBeleg(NpgsqlConnection connection, List<long> auftragIds, BezahlenRequest req)
 {
     var beleg = new FiskalBeleg
     {
-        KasseId = string.IsNullOrWhiteSpace(req.HandyName) ? "UNBEKANNT" : req.HandyName!,
+        KasseId = KasseVon(req.Seriennummer, req.HandyName),
         Bediener = req.HandyName ?? string.Empty,
         VorgangsTyp = FiskalVorgangsTyp.Beleg,
         Zahlart = FiskalZahlart.Bar,
@@ -147,11 +177,11 @@ static FiskalBeleg BaueFiskalBeleg(NpgsqlConnection connection, List<long> auftr
 // Baut einen Fiskalvorgang "Bestellung" aus den tatsächlich gebuchten Mengenänderungen
 // (positiv = Bestellung/Erhöhung, negativ = Storno/Verringerung).
 static FiskalBeleg BaueFiskalBelegBestellung(NpgsqlConnection connection,
-    List<(long PreislisteId, decimal Preis, int Menge)> deltas, string? handyName)
+    List<(long PreislisteId, decimal Preis, int Menge)> deltas, string? handyName, string? seriennummer)
 {
     var beleg = new FiskalBeleg
     {
-        KasseId = string.IsNullOrWhiteSpace(handyName) ? "UNBEKANNT" : handyName!,
+        KasseId = KasseVon(seriennummer, handyName),
         Bediener = handyName ?? string.Empty,
         VorgangsTyp = FiskalVorgangsTyp.Bestellung,
         Zahlart = FiskalZahlart.Bar,
@@ -212,7 +242,7 @@ static FiskalBeleg BaueFiskalBelegTeilzahlung(NpgsqlConnection connection, Npgsq
 {
     var beleg = new FiskalBeleg
     {
-        KasseId = string.IsNullOrWhiteSpace(req.HandyName) ? "UNBEKANNT" : req.HandyName!,
+        KasseId = KasseVon(req.Seriennummer, req.HandyName),
         Bediener = req.HandyName ?? string.Empty,
         VorgangsTyp = FiskalVorgangsTyp.Beleg,
         Zahlart = FiskalZahlart.Bar,
@@ -529,6 +559,10 @@ app.MapPost("/api/bestellung", async (BestellungRequest bestellung, FiskalReposi
     {
         return Results.BadRequest("Keine Positionen übergeben.");
     }
+    if (PruefeHandy(bestellung.Seriennummer) is { } handyFehlerBestellung)
+    {
+        return Results.Problem(handyFehlerBestellung, statusCode: StatusCodes.Status403Forbidden);
+    }
 
     long auftragId;
     var tseDeltas = new List<(long PreislisteId, decimal Preis, int Menge)>();
@@ -647,7 +681,7 @@ app.MapPost("/api/bestellung", async (BestellungRequest bestellung, FiskalReposi
 
         if (tseDeltas.Count > 0)
         {
-            bestellBeleg = BaueFiskalBelegBestellung(connection, tseDeltas, bestellung.HandyName);
+            BaueFiskalBelegBestellung(connection, tseDeltas, bestellung.HandyName, bestellung.Seriennummer);
         }
     }
 
@@ -769,6 +803,10 @@ app.MapPost("/api/bestellung/bezahlen", async (BezahlenRequest req, FiskalReposi
     if (auftragIds.Count == 0)
     {
         return Results.BadRequest("Ungültiger Auftrag.");
+    }
+    if (PruefeHandy(req!.Seriennummer) is { } handyFehlerBezahlen)
+    {
+        return Results.Problem(handyFehlerBezahlen, statusCode: StatusCodes.Status403Forbidden);
     }
     var totalRows = 0;
     using var connection = OpenConnection();
@@ -918,6 +956,10 @@ app.MapPost("/api/bestellung/teilzahlen", async (TeilzahlenRequest req, FiskalRe
     if (req?.Positionen is null || req.Positionen.Count == 0)
     {
         return Results.BadRequest("Keine Positionen übergeben.");
+    }
+    if (PruefeHandy(req.Seriennummer) is { } handyFehlerTeil)
+    {
+        return Results.Problem(handyFehlerTeil, statusCode: StatusCodes.Status403Forbidden);
     }
 
     var abgeschlossen = new List<long>();
@@ -1427,10 +1469,10 @@ static void AktualisiereMenge(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlT
     cmd.ExecuteNonQuery();
 }
 
-record BestellungRequest(int Bewirtungstermin, long UserId, decimal Gesamtpreis, int TischNummer, List<BestellungPosition> Positionen, bool Aenderung = false, string? HandyName = null);
+record BestellungRequest(int Bewirtungstermin, long UserId, decimal Gesamtpreis, int TischNummer, List<BestellungPosition> Positionen, bool Aenderung = false, string? HandyName = null, string? Seriennummer = null);
 record BestellungPosition(long PreislisteId, long ZusatzId, decimal Preis, decimal Menge, string? Besonderheit = null, string? OriginalBesonderheit = null);
-record BezahlenRequest(long AuftragId, decimal Betrag, List<long>? AuftragIds = null, string? HandyName = null);
-record TeilzahlenRequest(decimal Betrag, List<TeilzahlenPosition> Positionen, string? HandyName = null);
+record BezahlenRequest(long AuftragId, decimal Betrag, List<long>? AuftragIds = null, string? HandyName = null, string? Seriennummer = null);
+record TeilzahlenRequest(decimal Betrag, List<TeilzahlenPosition> Positionen, string? HandyName = null, string? Seriennummer = null);
 record TeilzahlenPosition(long AuftragId, long PosNr, decimal MengeZahlen);
 record AuslieferungFertigRequest(List<AuslieferungFertigPosition> Positionen);
 record AuslieferungFertigPosition(long AuftragId, long PosNr, decimal SeitenMenge);

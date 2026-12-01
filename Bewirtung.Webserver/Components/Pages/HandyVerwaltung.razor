@@ -27,6 +27,7 @@ else
 				<th>Benutzer</th>
 				<th>Aktiviert</th>
 				<th>Beendet</th>
+				<th>TSE-Client</th>
 				<th></th>
 			</tr>
 		</thead>
@@ -41,6 +42,7 @@ else
 					<td>@BenutzerName(h.UserId)</td>
 					<td>@(h.Activated?.ToString("dd.MM.yyyy HH:mm"))</td>
 					<td>@(h.Terminated?.ToString("dd.MM.yyyy HH:mm"))</td>
+					<td><small>@(string.IsNullOrEmpty(h.TseClientId) ? "–" : $"{h.TseClientId} ({h.TseClientUmgebung})")</small></td>
 					<td>
 						<button class="btn btn-sm btn-secondary" @onclick="() => Bearbeiten(h)">Bearbeiten</button>
 					</td>

@@ -652,6 +652,7 @@ public partial class BestellungSeite : ContentPage
             TischNummer = tischNummer,
             Aenderung = warAenderung,
             HandyName = await HandyIdentitaet.GetNameAsync(),
+            Seriennummer = await HandyIdentitaet.GetSeriennummerAsync(),
             Positionen = gewaehlte.Select(x => new BestellungPosition
             {
                 PreislisteId = x.Position.PreislisteId,

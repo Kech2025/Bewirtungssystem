@@ -346,6 +346,10 @@ namespace Bewirtung.Webserver.Data
         public string Name { get; set; } = string.Empty;
         public DateTime? Terminated { get; set; }
         public bool Bestellung { get; set; } = true;
+
+        /// <summary>fiskaly-Client-Id (wird automatisch angelegt, nur lesend).</summary>
+        public string TseClientId { get; set; } = string.Empty;
+        public string TseClientUmgebung { get; set; } = string.Empty;
     }
 
     /// <summary>
