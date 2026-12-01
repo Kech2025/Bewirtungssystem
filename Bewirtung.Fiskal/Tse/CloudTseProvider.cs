@@ -31,6 +31,7 @@ namespace Bewirtung.Fiskal.Tse
         private TseKonfiguration? _dbKonfig;
         private DateTime _dbKonfigGeladen;
         private static readonly SemaphoreSlim ClientSperre = new(1, 1);
+        private static string? _abgelehntePin;
 
         public CloudTseProvider(
             IOptions<CloudTseOptions> options,
@@ -303,14 +304,25 @@ namespace Bewirtung.Fiskal.Tse
                     return handy.ClientId!;
 
                 var neueId = Guid.NewGuid().ToString();
+                var adminPin = string.IsNullOrWhiteSpace(zugang.AdminPin) ? _options.AdminPin : zugang.AdminPin;
+                if (!string.IsNullOrWhiteSpace(adminPin) && adminPin == _abgelehntePin)
+                    return standard;
                 try
                 {
-                    var adminPin = string.IsNullOrWhiteSpace(zugang.AdminPin) ? _options.AdminPin : zugang.AdminPin;
                     if (!string.IsNullOrWhiteSpace(adminPin))
                     {
-                        using (await SendeAsync(HttpMethod.Post, $"{basis}/tss/{zugang.TssId.Trim()}/admin/auth", token,
-                            new { admin_pin = adminPin.Trim() }, abbruch).ConfigureAwait(false))
+                        try
                         {
+                            using (await SendeAsync(HttpMethod.Post, $"{basis}/tss/{zugang.TssId.Trim()}/admin/auth", token,
+                                new { admin_pin = adminPin.Trim() }, abbruch).ConfigureAwait(false))
+                            {
+                            }
+                        }
+                        catch (HttpRequestException hex) when (hex.Message.Contains("E_ADMIN_LOGIN_FAILED"))
+                        {
+                            // Falsche PIN nicht wiederholen, sonst sperrt fiskaly die PIN.
+                            _abgelehntePin = adminPin;
+                            throw;
                         }
                     }
                     using (await SendeAsync(HttpMethod.Put, $"{basis}/tss/{zugang.TssId.Trim()}/client/{neueId}", token,
