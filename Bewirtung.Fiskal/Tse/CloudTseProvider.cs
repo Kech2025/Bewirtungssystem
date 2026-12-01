@@ -305,10 +305,11 @@ namespace Bewirtung.Fiskal.Tse
                 var neueId = Guid.NewGuid().ToString();
                 try
                 {
-                    if (!string.IsNullOrWhiteSpace(_options.AdminPin))
+                    var adminPin = string.IsNullOrWhiteSpace(zugang.AdminPin) ? _options.AdminPin : zugang.AdminPin;
+                    if (!string.IsNullOrWhiteSpace(adminPin))
                     {
                         using (await SendeAsync(HttpMethod.Post, $"{basis}/tss/{zugang.TssId.Trim()}/admin/auth", token,
-                            new { admin_pin = _options.AdminPin.Trim() }, abbruch).ConfigureAwait(false))
+                            new { admin_pin = adminPin.Trim() }, abbruch).ConfigureAwait(false))
                         {
                         }
                     }

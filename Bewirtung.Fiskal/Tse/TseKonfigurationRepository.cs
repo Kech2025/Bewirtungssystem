@@ -12,6 +12,7 @@ namespace Bewirtung.Fiskal.Tse
         public string ApiSecret { get; set; } = string.Empty;
         public string TssId { get; set; } = string.Empty;
         public string ClientId { get; set; } = string.Empty;
+        public string AdminPin { get; set; } = string.Empty;
         public bool Aktiv { get; set; }
         public DateTime GeaendertAm { get; set; }
         public string GeaendertVon { get; set; } = string.Empty;
@@ -53,7 +54,7 @@ namespace Bewirtung.Fiskal.Tse
         {
             await using var con = await OeffneAsync(abbruch).ConfigureAwait(false);
             await using var cmd = new NpgsqlCommand(
-                "SELECT umgebung, api_key_enc, api_secret_enc, tss_id, client_id, aktiv, geaendert_am, geaendert_von " +
+                "SELECT umgebung, api_key_enc, api_secret_enc, tss_id, client_id, aktiv, geaendert_am, geaendert_von, admin_pin_enc " +
                 "FROM public.fiskal_tse_konfiguration ORDER BY umgebung DESC", con);
             await using var r = await cmd.ExecuteReaderAsync(abbruch).ConfigureAwait(false);
             var liste = new List<TseKonfiguration>();
@@ -68,7 +69,8 @@ namespace Bewirtung.Fiskal.Tse
                     ClientId = r.GetString(4),
                     Aktiv = r.GetBoolean(5),
                     GeaendertAm = r.GetDateTime(6),
-                    GeaendertVon = r.GetString(7)
+                    GeaendertVon = r.GetString(7),
+                    AdminPin = r.IsDBNull(8) || r.GetString(8) == "" ? string.Empty : Entschluesseln(r.GetString(8))
                 });
             }
             return liste;
@@ -101,15 +103,17 @@ namespace Bewirtung.Fiskal.Tse
 
             await using var cmd = new NpgsqlCommand(
                 "INSERT INTO public.fiskal_tse_konfiguration " +
-                "(umgebung, api_key_enc, api_secret_enc, tss_id, client_id, aktiv, geaendert_am, geaendert_von) " +
-                "VALUES (@u, @key, @sec, @tss, @client, @aktiv, now(), @von) " +
+                "(umgebung, api_key_enc, api_secret_enc, tss_id, client_id, aktiv, geaendert_am, geaendert_von, admin_pin_enc) " +
+                "VALUES (@u, @key, @sec, @tss, @client, @aktiv, now(), @von, @pin) " +
                 "ON CONFLICT (umgebung) DO UPDATE SET " +
                 "api_key_enc = CASE WHEN EXCLUDED.api_key_enc = '' THEN fiskal_tse_konfiguration.api_key_enc ELSE EXCLUDED.api_key_enc END, " +
                 "api_secret_enc = CASE WHEN EXCLUDED.api_secret_enc = '' THEN fiskal_tse_konfiguration.api_secret_enc ELSE EXCLUDED.api_secret_enc END, " +
+                "admin_pin_enc = CASE WHEN EXCLUDED.admin_pin_enc = '' THEN fiskal_tse_konfiguration.admin_pin_enc ELSE EXCLUDED.admin_pin_enc END, " +
                 "tss_id = EXCLUDED.tss_id, client_id = EXCLUDED.client_id, aktiv = EXCLUDED.aktiv, " +
                 "geaendert_am = now(), geaendert_von = EXCLUDED.geaendert_von", con, tx);
             cmd.Parameters.AddWithValue("key", string.IsNullOrWhiteSpace(k.ApiKey) ? "" : Verschluesseln(k.ApiKey.Trim()));
             cmd.Parameters.AddWithValue("sec", string.IsNullOrWhiteSpace(k.ApiSecret) ? "" : Verschluesseln(k.ApiSecret.Trim()));
+            cmd.Parameters.AddWithValue("pin", string.IsNullOrWhiteSpace(k.AdminPin) ? "" : Verschluesseln(k.AdminPin.Trim()));
             cmd.Parameters.AddWithValue("tss", k.TssId.Trim());
             cmd.Parameters.AddWithValue("client", k.ClientId.Trim());
             cmd.Parameters.AddWithValue("aktiv", k.Aktiv);
