@@ -126,6 +126,16 @@ namespace Bewirtung.Fiskal.Tse
             await tx.CommitAsync(abbruch).ConfigureAwait(false);
         }
 
+        /// <summary>Entfernt die fiskaly-Client-Zuordnungen der Handys einer Umgebung (z. B. nach TSS-Wechsel).</summary>
+        public async Task HandyClientsZuruecksetzenAsync(string umgebung, CancellationToken abbruch = default)
+        {
+            await using var con = await OeffneAsync(abbruch).ConfigureAwait(false);
+            await using var cmd = new NpgsqlCommand(
+                "UPDATE handy SET tse_client_id = NULL, tse_client_umgebung = NULL WHERE tse_client_umgebung = @u", con);
+            cmd.Parameters.AddWithValue("u", umgebung);
+            await cmd.ExecuteNonQueryAsync(abbruch).ConfigureAwait(false);
+        }
+
         private async Task<NpgsqlConnection> OeffneAsync(CancellationToken abbruch)
         {
             var con = new NpgsqlConnection(_connectionString);

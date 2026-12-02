@@ -1,0 +1,207 @@
+@page "/fiskaly/einrichtung"
+@rendermode RenderMode.InteractiveServer
+@using Bewirtung.Fiskal.Tse
+@using Bewirtung.Webserver.Data
+@inject TseKonfigurationRepository KonfigRepo
+@inject SessionState Session
+@inject IConfiguration Configuration
+
+<PageTitle>fiskaly-TSS einrichten</PageTitle>
+
+<AdminGuard />
+
+<h1>fiskaly-TSS einrichten</h1>
+
+@if (!Session.IstAdmin)
+{
+	return;
+}
+
+@if (_fehler is not null)
+{
+	<div class="alert alert-danger" style="white-space:pre-wrap">@_fehler</div>
+}
+@if (_meldung is not null)
+{
+	<div class="alert alert-success">@_meldung</div>
+}
+
+<div class="mb-3" style="max-width:300px">
+	<label class="form-label">Umgebung</label>
+	<select class="form-select" @bind="_umgebung" disabled="@_laeuft">
+		<option value="test">Test</option>
+		<option value="live">Live</option>
+	</select>
+</div>
+
+<div class="row g-4">
+	<div class="col-lg-6">
+		<div class="card">
+			<div class="card-header"><strong>Neue TSS anlegen</strong></div>
+			<div class="card-body">
+				<p class="form-text">
+					Legt mit den gespeicherten API-Zugangsdaten eine neue TSS an, setzt die Admin-PIN,
+					initialisiert die TSS, legt einen Standard-Client an und übernimmt alles in die Konfiguration.
+					Bestehende Handy-Client-Zuordnungen dieser Umgebung werden zurückgesetzt.
+				</p>
+				<div class="mb-2">
+					<label class="form-label">Neue Admin-PIN (mind. 6 Zeichen)</label>
+					<input type="password" class="form-control" autocomplete="new-password" @bind="_neuPin" @bind:event="oninput" />
+				</div>
+				<div class="mb-2">
+					<label class="form-label">Admin-PIN wiederholen</label>
+					<input type="password" class="form-control" autocomplete="new-password" @bind="_neuPin2" @bind:event="oninput" />
+				</div>
+				<div class="mb-3">
+					<label class="form-label">Seriennummer Standard-Client</label>
+					<input class="form-control" @bind="_clientSerie" @bind:event="oninput" />
+				</div>
+				<button class="btn btn-primary" disabled="@_laeuft" @onclick="NeueTssAsync">TSS anlegen</button>
+				@if (_fortschritt is not null)
+				{
+					<div class="form-text mt-2">@_fortschritt</div>
+				}
+			</div>
+		</div>
+		@if (_puk is not null)
+		{
+			<div class="alert alert-warning mt-3">
+				<strong>PUK jetzt sicher notieren – sie wird nur einmal angezeigt!</strong><br />
+				TSS-ID: <code>@_tssId</code><br />
+				Admin-PUK: <code style="font-size:1.2em">@_puk</code>
+			</div>
+		}
+	</div>
+
+	<div class="col-lg-6">
+		<div class="card">
+			<div class="card-header"><strong>Admin-PIN mit PUK zurücksetzen</strong></div>
+			<div class="card-body">
+				<p class="form-text">Für die konfigurierte TSS. Hebt auch eine gesperrte PIN auf.</p>
+				<div class="mb-2">
+					<label class="form-label">Admin-PUK</label>
+					<input type="password" class="form-control" autocomplete="off" @bind="_puk2" @bind:event="oninput" />
+				</div>
+				<div class="mb-3">
+					<label class="form-label">Neue Admin-PIN (mind. 6 Zeichen)</label>
+					<input type="password" class="form-control" autocomplete="new-password" @bind="_resetPin" @bind:event="oninput" />
+				</div>
+				<button class="btn btn-outline-primary" disabled="@_laeuft" @onclick="PinZuruecksetzenAsync">PIN zurücksetzen</button>
+			</div>
+		</div>
+	</div>
+</div>
+
+@code {
+	private string _umgebung = TseKonfigurationRepository.UmgebungTest;
+	private string _neuPin = string.Empty;
+	private string _neuPin2 = string.Empty;
+	private string _clientSerie = "BEWIRTUNG-STANDARD";
+	private string _puk2 = string.Empty;
+	private string _resetPin = string.Empty;
+	private string? _fehler, _meldung, _fortschritt, _puk, _tssId;
+	private bool _laeuft;
+
+	private async Task<TseKonfiguration?> LadeKonfigAsync()
+	{
+		var k = (await KonfigRepo.LadeAlleAsync()).FirstOrDefault(x => x.Umgebung == _umgebung);
+		if (k is null || string.IsNullOrWhiteSpace(k.ApiKey) || string.IsNullOrWhiteSpace(k.ApiSecret))
+		{
+			_fehler = "Für diese Umgebung sind kein API-Key/API-Secret gespeichert (siehe fiskaly-Konfiguration).";
+			return null;
+		}
+		return k;
+	}
+
+	private async Task NeueTssAsync()
+	{
+		_fehler = _meldung = _puk = _tssId = null;
+		if (_neuPin.Length < 6 || _neuPin != _neuPin2)
+		{
+			_fehler = "Die PIN muss mindestens 6 Zeichen haben und beide Eingaben müssen übereinstimmen.";
+			return;
+		}
+		if (string.IsNullOrWhiteSpace(_clientSerie))
+		{
+			_fehler = "Seriennummer für den Standard-Client angeben.";
+			return;
+		}
+		_laeuft = true;
+		try
+		{
+			var k = await LadeKonfigAsync();
+			if (k is null)
+				return;
+
+			var e = await FiskalyEinrichtung.NeueTssEinrichtenAsync(k.ApiKey, k.ApiSecret, _neuPin, _clientSerie.Trim(),
+				Configuration["CloudTse:BaseUrl"], text => { _fortschritt = text; InvokeAsync(StateHasChanged); });
+			_puk = e.AdminPuk;
+			_tssId = e.TssId;
+
+			await KonfigRepo.SpeichernAsync(new TseKonfiguration
+			{
+				Umgebung = k.Umgebung,
+				TssId = e.TssId,
+				ClientId = e.ClientId,
+				AdminPin = _neuPin,
+				Aktiv = k.Aktiv
+			}, Session.AngemeldeterBenutzer?.Name ?? "unbekannt");
+			await KonfigRepo.HandyClientsZuruecksetzenAsync(k.Umgebung);
+
+			_meldung = "TSS eingerichtet und in der Konfiguration gespeichert. Die API übernimmt sie innerhalb von 30 Sekunden.";
+			_neuPin = _neuPin2 = string.Empty;
+		}
+		catch (Exception ex)
+		{
+			_fehler = "Einrichtung fehlgeschlagen: " + ex.Message +
+				(_puk is null ? string.Empty : $"\nTSS-ID: {_tssId}\nPUK: {_puk}");
+		}
+		finally
+		{
+			_fortschritt = null;
+			_laeuft = false;
+		}
+	}
+
+	private async Task PinZuruecksetzenAsync()
+	{
+		_fehler = _meldung = null;
+		if (_resetPin.Length < 6 || string.IsNullOrWhiteSpace(_puk2))
+		{
+			_fehler = "PUK und neue PIN (mind. 6 Zeichen) angeben.";
+			return;
+		}
+		_laeuft = true;
+		try
+		{
+			var k = await LadeKonfigAsync();
+			if (k is null)
+				return;
+			if (string.IsNullOrWhiteSpace(k.TssId))
+			{
+				_fehler = "Für diese Umgebung ist keine TSS-ID gespeichert.";
+				return;
+			}
+			await FiskalyEinrichtung.PinZuruecksetzenAsync(k.ApiKey, k.ApiSecret, k.TssId, _puk2, _resetPin,
+				Configuration["CloudTse:BaseUrl"]);
+			await KonfigRepo.SpeichernAsync(new TseKonfiguration
+			{
+				Umgebung = k.Umgebung,
+				TssId = k.TssId,
+				ClientId = k.ClientId,
+				AdminPin = _resetPin,
+				Aktiv = k.Aktiv
+			}, Session.AngemeldeterBenutzer?.Name ?? "unbekannt");
+			_meldung = "Admin-PIN zurückgesetzt und gespeichert. Bitte API neu starten, damit sie die neue PIN sofort verwendet.";
+			_puk2 = _resetPin = string.Empty;
+		}
+		catch (Exception ex)
+		{
+			_fehler = "Zurücksetzen fehlgeschlagen: " + ex.Message;
+		}
+		finally
+		{
+			_laeuft = false;
+		}
+	}
+}
